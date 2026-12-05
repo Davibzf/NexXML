@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+build/
+dist/
+output/
+*.part
+status_nexxml.json
+relatorio_nexxml_*
