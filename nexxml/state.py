@@ -3,10 +3,15 @@
 O estado fica em ``status_nexxml.json`` na pasta dos XMLs e guarda só a
 chave, a situação, o arquivo e a mensagem. Nunca guarda certificado, PIN,
 cookie ou sessão do navegador.
+
+O caminho de arquivo gravado no estado é tratado como dado não confiável:
+só é aceito se for um dos nomes que o próprio NexXML gera para aquela chave
+e se, depois de seguir links simbólicos, continuar dentro da pasta de saída.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import threading
@@ -26,9 +31,67 @@ REJECTED = "REJEITADO"
 FAILED = "FALHA"
 STATUSES = (PENDING, DOWNLOADED, REJECTED, FAILED)
 
+PRIVATE_DIR_MODE = 0o700
+PRIVATE_FILE_MODE = 0o600
+
 
 class OutputError(RuntimeError):
     """Problema com a pasta de saída, com mensagem para o usuário."""
+
+
+def is_key_text(value: str) -> bool:
+    """44 dígitos ASCII. Não confere o dígito verificador, só o formato."""
+    return len(value) == 44 and value.isascii() and value.isdigit()
+
+
+def expected_files(key: str) -> tuple[str, ...]:
+    """Nomes relativos que o NexXML grava para a chave, do atual ao da versão anterior."""
+    return (f"20{key[2:4]}-{key[4:6]}/{key}-nfce.xml", f"xmlDfe-{key}.xml")
+
+
+def is_inside(output_dir: Path, path: Path) -> bool:
+    """Confere, já seguindo links simbólicos, se o caminho fica dentro da pasta de saída."""
+    try:
+        return path.resolve().is_relative_to(output_dir.resolve())
+    except (OSError, RuntimeError):
+        return False
+
+
+def confined_file(output_dir: Path, relative: str, key: str) -> Path:
+    """Caminho seguro para o arquivo registrado no estado, ou ``OutputError``.
+
+    Aceita só os nomes esperados para a chave, sem caminho absoluto, sem ``..``
+    e sem link simbólico que leve para fora da pasta de saída.
+    """
+    if not is_key_text(key):
+        raise OutputError("Chave inválida no status do lote.")
+    normalized = str(relative or "").replace("\\", "/")
+    if normalized not in expected_files(key):
+        raise OutputError("O status aponta para um arquivo fora do padrão do NexXML; ele foi ignorado.")
+    path = output_dir / normalized
+    if not is_inside(output_dir, path):
+        raise OutputError("O arquivo registrado leva para fora da pasta de saída; ele foi ignorado.")
+    return path
+
+
+def restrict_permissions(path: Path, mode: int = PRIVATE_FILE_MODE) -> None:
+    """Deixa o arquivo ou pasta acessível só ao usuário, onde o sistema permite.
+
+    No Windows as permissões vêm das ACLs da pasta (o perfil do usuário já é
+    privado); ``chmod`` lá só mexe no atributo de somente leitura, então não é usado.
+    """
+    if os.name == "nt":
+        return
+    with contextlib.suppress(OSError):
+        os.chmod(path, mode)
+
+
+def make_private_dir(path: Path) -> None:
+    """Cria a pasta, se faltar, só com acesso do usuário. Pasta que já existia não é alterada."""
+    if path.is_dir():
+        return
+    path.mkdir(parents=True, exist_ok=True, mode=PRIVATE_DIR_MODE)
+    restrict_permissions(path, PRIVATE_DIR_MODE)
 
 
 def validate_output_directory(path: Path | str | None) -> Path:
@@ -38,7 +101,7 @@ def validate_output_directory(path: Path | str | None) -> Path:
     if directory.exists() and not directory.is_dir():
         raise OutputError("O destino informado é um arquivo. Selecione uma pasta para os XMLs.")
     try:
-        directory.mkdir(parents=True, exist_ok=True)
+        make_private_dir(directory)
         probe = directory / f".teste_gravacao_{os.getpid()}.tmp"
         probe.write_text("ok", encoding="utf-8")
         probe.unlink()
@@ -89,6 +152,9 @@ class StateStore:
             if not legacy.exists():
                 return {}
             source = legacy
+        if source.is_symlink():
+            # Status é sempre arquivo comum; um link é ignorado e substituído na próxima gravação.
+            return {}
         try:
             data = json.loads(source.read_text(encoding="utf-8"))
             raw_items = data["items"]
@@ -98,11 +164,12 @@ class StateStore:
             backup = source.with_name(f"{source.stem}_corrompido_{datetime.now():%Y%m%d_%H%M%S}.json")
             try:
                 source.replace(backup)
+                restrict_permissions(backup)
                 self.recovered_from = backup
             except OSError:
                 pass
             return {}
-        return {str(key): ItemState.from_json(value) for key, value in raw_items.items() if len(str(key)) == 44}
+        return {str(key): ItemState.from_json(value) for key, value in raw_items.items() if is_key_text(str(key))}
 
     def _write(self) -> None:
         payload = {
@@ -112,7 +179,13 @@ class StateStore:
             "items": {key: item.to_json() for key, item in sorted(self.items.items())},
         }
         temporary = self.path.with_name(f"{self.path.name}.{os.getpid()}.tmp")
-        temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        temporary.unlink(missing_ok=True)
+        # O_EXCL não segue link plantado no lugar do temporário; 0o600 vale onde o sistema respeita.
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+        descriptor = os.open(temporary, flags, PRIVATE_FILE_MODE)
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"))
+        restrict_permissions(temporary)
         os.replace(temporary, self.path)
 
     def get(self, key: str) -> ItemState:
@@ -152,7 +225,11 @@ class RunLock:
         self._handle: IO[bytes] | None = None
 
     def __enter__(self) -> "RunLock":
-        handle = open(self.path, "a+b")
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        try:
+            handle = os.fdopen(os.open(self.path, flags, PRIVATE_FILE_MODE), "a+b")
+        except OSError as exc:
+            raise OutputError("Não foi possível criar a trava do lote nesta pasta.") from exc
         try:
             if os.name == "nt":
                 import msvcrt

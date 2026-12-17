@@ -17,7 +17,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, ContextManager, Iterator
 
-from .state import DOWNLOADED, FAILED, PENDING, REJECTED, StateStore
+from .state import (
+    DOWNLOADED,
+    FAILED,
+    PENDING,
+    REJECTED,
+    StateStore,
+    expected_files,
+    is_inside,
+    make_private_dir,
+    restrict_permissions,
+)
 from .xmlcheck import XmlCheckError, check_file
 
 PORTAL_URL = "https://dfe-portal.svrs.rs.gov.br/NfceSSL/DownloadXmlDfe"
@@ -80,12 +90,12 @@ def classify_portal_text(value: object) -> str | None:
 
 def target_path(output_dir: Path, key: str) -> Path:
     """XML organizado por competência: <pasta>/AAAA-MM/<chave>-nfce.xml."""
-    return output_dir / f"20{key[2:4]}-{key[4:6]}" / f"{key}-nfce.xml"
+    return output_dir / expected_files(key)[0]
 
 
 def existing_files(output_dir: Path, key: str) -> list[Path]:
     """Caminhos onde o XML pode já estar, incluindo o nome da versão anterior."""
-    return [target_path(output_dir, key), output_dir / f"xmlDfe-{key}.xml"]
+    return [output_dir / name for name in expected_files(key)]
 
 
 @dataclass(frozen=True)
@@ -268,6 +278,9 @@ class PortalDownloader:
         for path in existing_files(self.options.output_dir, key):
             if not path.exists():
                 continue
+            if not is_inside(self.options.output_dir, path):
+                self._log(f"{self._prefix()}: {path.name} leva para fora da pasta de saída e foi ignorado.")
+                continue
             try:
                 check_file(path, key)
             except XmlCheckError as exc:
@@ -296,7 +309,9 @@ class PortalDownloader:
 
     def _save_download(self, page: Any, key: str) -> Path:
         target = target_path(self.options.output_dir, key)
-        target.parent.mkdir(parents=True, exist_ok=True)
+        make_private_dir(target.parent)
+        if not is_inside(self.options.output_dir, target.parent):
+            raise DownloadError("A pasta da competência leva para fora da pasta de saída; o XML não foi salvo.")
         temporary = target.with_name(f"{target.name}.{os.getpid()}.part")
         temporary.unlink(missing_ok=True)
         try:
@@ -311,6 +326,7 @@ class PortalDownloader:
         except XmlCheckError as exc:
             temporary.unlink(missing_ok=True)
             raise DownloadError(str(exc)) from exc
+        restrict_permissions(temporary)
         os.replace(temporary, target)
         return target
 

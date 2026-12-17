@@ -20,6 +20,8 @@ Não guarda certificado, PIN, senha, cookie, perfil de navegador nem sessão. O 
 - Uma trava na pasta impede dois lotes ao mesmo tempo no mesmo destino.
 - O relatório neutraliza textos que o Excel interpretaria como fórmula.
 - O status é gravado de forma atômica; se estiver corrompido, é guardado à parte e o lote recomeça a contagem sem perder os XMLs.
+- O caminho de arquivo guardado no status não é confiado: o relatório e a retomada só leem `AAAA-MM/<chave>-nfce.xml` ou `xmlDfe-<chave>.xml` da própria chave, e recusam caminho absoluto, `..` ou link simbólico que leve para fora da pasta escolhida.
+- O status, os XMLs, os relatórios e o backup do status corrompido guardam chaves completas. No Linux e no macOS são criados só com acesso do usuário (`0600`, e `0700` para as pastas que o NexXML cria). No Windows valem as permissões da pasta escolhida: prefira uma pasta dentro do seu perfil, sem compartilhamento.
 
 ## Limite do portal
 

@@ -8,7 +8,7 @@ from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
-from .state import DOWNLOADED, StateStore
+from .state import DOWNLOADED, OutputError, StateStore, confined_file, restrict_permissions
 from .xmlcheck import XmlCheckError, check_file
 
 HEADERS = ("Chave", "Situação", "Número", "Série", "Emissão", "Valor (R$)", "CNPJ do emitente", "Arquivo", "Mensagem")
@@ -43,7 +43,12 @@ def build_rows(store: StateStore, keys: list[str]) -> list[ReportRow]:
         item = store.get(key)
         row = ReportRow(key=key, status=item.status, file=item.file, message=item.message)
         if item.status == DOWNLOADED and item.file:
-            path = store.output_dir / item.file
+            try:
+                path = confined_file(store.output_dir, item.file, key)
+            except OutputError as exc:
+                row.message = str(exc)
+                rows.append(row)
+                continue
             try:
                 summary = check_file(path, key)
                 row.number = summary.number
@@ -138,4 +143,6 @@ def export_report(store: StateStore, keys: list[str]) -> tuple[Path, Path]:
     stamp = datetime.now().strftime("%Y%m%d_%H%M")
     xlsx = write_xlsx(rows, store.output_dir / f"relatorio_nexxml_{stamp}.xlsx")
     csv_path = write_csv(rows, store.output_dir / f"relatorio_nexxml_{stamp}.csv")
+    for path in (xlsx, csv_path):
+        restrict_permissions(path)
     return xlsx, csv_path
