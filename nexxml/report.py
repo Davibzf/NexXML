@@ -1,4 +1,10 @@
-"""Relatório do lote em Excel e CSV, lido a partir do estado e dos XMLs."""
+"""Relatório do lote em Excel e CSV, lido a partir do estado e dos XMLs.
+
+Todo texto vem de fora (status do lote ou XML) e é gravado como literal: no
+CSV, com apóstrofo antes de qualquer início que o Excel leria como fórmula; no
+Excel, também como célula de texto tipada. Chave e CNPJ ficam como texto para
+não perder zeros à esquerda.
+"""
 
 from __future__ import annotations
 
@@ -28,13 +34,20 @@ class ReportRow:
     message: str = ""
 
 
+INVALID_DATE = "Data inválida"
+
+
 def _issued_date(value: str) -> str:
     if not value:
         return ""
     try:
         return datetime.fromisoformat(value).strftime("%d/%m/%Y %H:%M")
     except ValueError:
-        return value[:19]
+        return INVALID_DATE
+
+
+def _join(*parts: str) -> str:
+    return " ".join(part for part in parts if part)
 
 
 def build_rows(store: StateStore, keys: list[str]) -> list[ReportRow]:
@@ -56,6 +69,10 @@ def build_rows(store: StateStore, keys: list[str]) -> list[ReportRow]:
                 row.issued_at = _issued_date(summary.issued_at)
                 row.total = summary.total
                 row.issuer_cnpj = summary.issuer_cnpj
+                if row.issued_at == INVALID_DATE:
+                    row.message = _join(row.message, "Data de emissão fora do formato no XML.")
+                if summary.authorization_problem:
+                    row.message = _join(row.message, f"Atenção: {summary.authorization_problem}.")
             except XmlCheckError as exc:
                 row.message = f"XML não confere mais: {exc}"
         rows.append(row)
@@ -63,7 +80,16 @@ def build_rows(store: StateStore, keys: list[str]) -> list[ReportRow]:
 
 
 def _safe(value: str) -> str:
-    return "'" + value if value.startswith(FORMULA_PREFIXES) else value
+    """Texto que o Excel ou o LibreOffice não interpretam como fórmula."""
+    value = str(value)
+    if value.startswith(FORMULA_PREFIXES) or value.lstrip(" ").startswith(FORMULA_PREFIXES):
+        return "'" + value
+    return value
+
+
+def _xlsx_number(value: str) -> int | str:
+    """Número da nota e série como inteiro só quando não há zero à esquerda a perder."""
+    return int(value) if value.isascii() and value.isdigit() and str(int(value)) == value else _safe(value)
 
 
 def write_csv(rows: list[ReportRow], path: Path) -> Path:
@@ -74,13 +100,13 @@ def write_csv(rows: list[ReportRow], path: Path) -> Path:
             total = f"{row.total:.2f}".replace(".", ",") if row.total is not None else ""
             writer.writerow(
                 [
-                    row.key,
-                    row.status,
-                    row.number,
-                    row.series,
-                    row.issued_at,
+                    _safe(row.key),
+                    _safe(row.status),
+                    _safe(row.number),
+                    _safe(row.series),
+                    _safe(row.issued_at),
                     total,
-                    row.issuer_cnpj,
+                    _safe(row.issuer_cnpj),
                     _safe(row.file),
                     _safe(row.message),
                 ]
@@ -105,19 +131,23 @@ def write_xlsx(rows: list[ReportRow], path: Path) -> Path:
     for row in rows:
         sheet.append(
             [
-                row.key,
-                row.status,
-                int(row.number) if row.number.isdigit() else row.number,
-                int(row.series) if row.series.isdigit() else row.series,
-                row.issued_at,
+                _safe(row.key),
+                _safe(row.status),
+                _xlsx_number(row.number),
+                _xlsx_number(row.series),
+                _safe(row.issued_at),
                 float(row.total) if row.total is not None else None,
-                row.issuer_cnpj,
+                _safe(row.issuer_cnpj),
                 _safe(row.file),
                 _safe(row.message),
             ]
         )
-    for cell in sheet["A"][1:]:
-        cell.number_format = "@"
+        for cell in sheet[sheet.max_row]:
+            if isinstance(cell.value, str):
+                cell.data_type = "s"  # nunca fórmula, mesmo se o texto começar com "="
+    for column in ("A", "G"):
+        for cell in sheet[column][1:]:
+            cell.number_format = "@"
     for cell in sheet["F"][1:]:
         cell.number_format = '"R$" #,##0.00'
 

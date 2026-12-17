@@ -18,7 +18,8 @@ Não guarda certificado, PIN, senha, cookie, perfil de navegador nem sessão. O 
 - O download é salvo como `.part` e só vira o arquivo final depois de conferido.
 - O campo da chave no portal é conferido antes do clique em consultar, para não baixar nota errada.
 - Uma trava na pasta impede dois lotes ao mesmo tempo no mesmo destino.
-- O relatório neutraliza textos que o Excel interpretaria como fórmula.
+- O relatório grava todo texto como literal: no CSV, com apóstrofo antes de `=`, `+`, `-`, `@`, tabulação ou quebra de linha no início; no Excel, também como célula de texto. Número, série, CNPJ, protocolo e valor fora do formato do leiaute ficam em branco, e data de emissão inválida aparece como "Data inválida".
+- "Conferido" quer dizer conferência estrutural. "Autorizado" quer dizer só que o protocolo dentro do XML está presente, é da mesma chave e tem `cStat` 100 ou 150. O NexXML não verifica a assinatura digital nem consulta se a nota foi cancelada depois.
 - O status é gravado de forma atômica; se estiver corrompido, é guardado à parte e o lote recomeça a contagem sem perder os XMLs.
 - O caminho de arquivo guardado no status não é confiado: o relatório e a retomada só leem `AAAA-MM/<chave>-nfce.xml` ou `xmlDfe-<chave>.xml` da própria chave, e recusam caminho absoluto, `..` ou link simbólico que leve para fora da pasta escolhida.
 - O status, os XMLs, os relatórios e o backup do status corrompido guardam chaves completas. No Linux e no macOS são criados só com acesso do usuário (`0600`, e `0700` para as pastas que o NexXML cria). No Windows valem as permissões da pasta escolhida: prefira uma pasta dentro do seu perfil, sem compartilhamento.

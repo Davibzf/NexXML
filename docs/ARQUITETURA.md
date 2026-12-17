@@ -44,5 +44,7 @@ Janela (app.py) ── thread do lote ──► portal.py ──► Chrome/Edge 
 | --- | --- |
 | `tests/test_keys_xml.py` | dígito verificador, leitura de xlsx/csv/txt, XML válido, chave errada, XML malicioso |
 | `tests/test_portal_state.py` | sucesso, bloqueio de IP, certificado recusado, XML errado, campo divergente, retomada, trava, relatório |
+| `tests/test_confinamento.py` | caminhos do status dentro da pasta, links simbólicos, retomada legítima, permissões |
+| `tests/test_relatorio_autorizacao.py` | texto literal no relatório, datas e campos fora do leiaute, protocolo ausente, chave divergente, XML autorizado |
 | `tests/test_e2e_portal.py` | Playwright real contra uma cópia local do portal |
 | `tests/test_app_smoke.py` | a janela abre e valida as opções |

@@ -28,7 +28,7 @@ from .state import (
     make_private_dir,
     restrict_permissions,
 )
-from .xmlcheck import XmlCheckError, check_file
+from .xmlcheck import NfceSummary, XmlCheckError, check_file
 
 PORTAL_URL = "https://dfe-portal.svrs.rs.gov.br/NfceSSL/DownloadXmlDfe"
 KEY_SELECTOR = "#frmDownloadXmlDfe #ChaveAcessoDfe"
@@ -96,6 +96,13 @@ def target_path(output_dir: Path, key: str) -> Path:
 def existing_files(output_dir: Path, key: str) -> list[Path]:
     """Caminhos onde o XML pode já estar, incluindo o nome da versão anterior."""
     return [output_dir / name for name in expected_files(key)]
+
+
+def _downloaded_message(base: str, summary: NfceSummary) -> str:
+    """Mensagem do status: conferência estrutural e, se faltar, o motivo de não ser autorizado."""
+    if summary.authorization_problem:
+        return f"{base} Atenção: {summary.authorization_problem}."
+    return f"{base} Protocolo de autorização presente e da mesma chave."
 
 
 @dataclass(frozen=True)
@@ -282,12 +289,12 @@ class PortalDownloader:
                 self._log(f"{self._prefix()}: {path.name} leva para fora da pasta de saída e foi ignorado.")
                 continue
             try:
-                check_file(path, key)
+                summary = check_file(path, key)
             except XmlCheckError as exc:
                 self._log(f"{self._prefix()}: o arquivo {path.name} não confere ({exc}); vou baixar de novo.")
                 continue
             relative = path.relative_to(self.options.output_dir).as_posix()
-            self.state.set(key, DOWNLOADED, "Arquivo já existia e foi conferido.", relative)
+            self.state.set(key, DOWNLOADED, _downloaded_message("Arquivo já existia e foi conferido.", summary), relative)
             self._item(key, DOWNLOADED, f"{self._prefix()}: já baixado ({relative}).")
             return True
         item = self.state.get(key)
@@ -307,7 +314,7 @@ class PortalDownloader:
         page.locator(CONSULT_SELECTOR).click(timeout=CLICK_TIMEOUT_MS, no_wait_after=True)
         return self._wait_for_outcome(page)
 
-    def _save_download(self, page: Any, key: str) -> Path:
+    def _save_download(self, page: Any, key: str) -> tuple[Path, NfceSummary]:
         target = target_path(self.options.output_dir, key)
         make_private_dir(target.parent)
         if not is_inside(self.options.output_dir, target.parent):
@@ -322,13 +329,13 @@ class PortalDownloader:
             temporary.unlink(missing_ok=True)
             raise DownloadError("O portal não entregou o XML em 20 segundos.") from exc
         try:
-            check_file(temporary, key)
+            summary = check_file(temporary, key)
         except XmlCheckError as exc:
             temporary.unlink(missing_ok=True)
             raise DownloadError(str(exc)) from exc
         restrict_permissions(temporary)
         os.replace(temporary, target)
-        return target
+        return target, summary
 
     def _download_one(self, page: Any, key: str) -> None:
         retries = self.options.query_retries
@@ -355,10 +362,11 @@ class PortalDownloader:
                     return
                 if outcome != READY:
                     raise DownloadError("O portal não mostrou o botão de download nem uma resposta em 120 segundos.")
-                target = self._save_download(page, key)
+                target, summary = self._save_download(page, key)
                 relative = target.relative_to(self.options.output_dir).as_posix()
-                self.state.set(key, DOWNLOADED, "XML baixado e conferido.", relative)
-                self._item(key, DOWNLOADED, f"{self._prefix()}: baixado ({relative}).")
+                self.state.set(key, DOWNLOADED, _downloaded_message("XML baixado e conferido.", summary), relative)
+                note = f" Atenção: {summary.authorization_problem}." if summary.authorization_problem else ""
+                self._item(key, DOWNLOADED, f"{self._prefix()}: baixado ({relative}).{note}")
                 return
             except _StopBatch:
                 raise

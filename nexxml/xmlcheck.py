@@ -1,7 +1,16 @@
-"""Validação do XML baixado e leitura do resumo da NFC-e."""
+"""Validação do XML baixado e leitura do resumo da NFC-e.
+
+A conferência é estrutural: XML bem formado, sem DTD, com o ``infNFe`` da
+chave pedida e, se houver protocolo, com a mesma chave nele. "Autorizado"
+quer dizer só que o protocolo dentro do arquivo está presente, é da mesma
+chave e traz ``cStat`` de uso autorizado. O NexXML não confere a assinatura
+digital do XML nem consulta a situação atual da nota na SEFAZ (uma nota
+autorizada pode ter sido cancelada depois por evento).
+"""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -12,6 +21,14 @@ from xml.etree.ElementTree import Element, ParseError
 
 MAX_XML_BYTES = 5 * 1024 * 1024
 MIN_XML_BYTES = 20
+AUTHORIZED_CODES = ("100", "150")  # autorizado o uso; autorizado fora de prazo
+
+# Formatos do leiaute da NF-e/NFC-e. Valor fora do formato não vai para o relatório.
+NUMBER_PATTERN = re.compile(r"[1-9][0-9]{0,8}")
+SERIES_PATTERN = re.compile(r"0|[1-9][0-9]{0,2}")
+CNPJ_PATTERN = re.compile(r"[0-9]{14}")
+CSTAT_PATTERN = re.compile(r"[0-9]{3}")
+PROTOCOL_PATTERN = re.compile(r"[0-9]{15}")
 
 
 class XmlCheckError(ValueError):
@@ -31,10 +48,23 @@ class NfceSummary:
     status_code: str = ""
     status_text: str = ""
     protocol: str = ""
+    protocol_key: str = ""
+
+    @property
+    def authorization_problem(self) -> str:
+        """Motivo para não tratar o XML como autorizado, ou vazio se o protocolo confere."""
+        if not self.protocol_key and not self.status_code:
+            return "o XML não traz protocolo de autorização"
+        if self.protocol_key != self.key:
+            return "o protocolo do XML não traz a chave da nota"
+        if self.status_code not in AUTHORIZED_CODES:
+            return f"o protocolo do XML não indica uso autorizado (cStat {self.status_code or 'ausente'})"
+        return ""
 
     @property
     def authorized(self) -> bool:
-        return self.status_code in ("100", "150")
+        """Protocolo presente, da mesma chave e com cStat 100 ou 150. Não verifica assinatura."""
+        return not self.authorization_problem
 
 
 def _local(tag: str) -> str:
@@ -53,6 +83,10 @@ def _child(parent: Element | None, *path: str) -> Element | None:
 def _text(parent: Element | None, *path: str) -> str:
     node = _child(parent, *path)
     return (node.text or "").strip() if node is not None else ""
+
+
+def _matching(value: str, pattern: re.Pattern[str]) -> str:
+    return value if pattern.fullmatch(value) else ""
 
 
 def parse_xml(payload: bytes, key: str) -> NfceSummary:
@@ -81,24 +115,27 @@ def parse_xml(payload: bytes, key: str) -> NfceSummary:
         total = Decimal(total_text) if total_text else None
     except InvalidOperation:
         total = None
+    if total is not None and (not total.is_finite() or total < 0):
+        total = None
 
-    inf_prot = next((node for node in root.iter() if _local(node.tag) == "infProt"), None)
-    prot_key = _text(inf_prot, "chNFe")
-    if inf_prot is not None and prot_key and prot_key != key:
+    protocols = [node for node in root.iter() if _local(node.tag) == "infProt"]
+    if any(_text(node, "chNFe") and _text(node, "chNFe") != key for node in protocols):
         raise XmlCheckError("O protocolo do XML pertence a outra chave.")
+    inf_prot = next((node for node in protocols if _text(node, "chNFe") == key), protocols[0] if protocols else None)
 
     return NfceSummary(
         key=key,
-        number=_text(ide, "nNF"),
-        series=_text(ide, "serie"),
-        issued_at=_text(ide, "dhEmi"),
-        issuer_cnpj=_text(emit, "CNPJ"),
-        issuer_name=_text(emit, "xNome"),
-        buyer_document=_text(dest, "CPF") or _text(dest, "CNPJ") or _text(dest, "idEstrangeiro"),
+        number=_matching(_text(ide, "nNF"), NUMBER_PATTERN),
+        series=_matching(_text(ide, "serie"), SERIES_PATTERN),
+        issued_at=_text(ide, "dhEmi")[:40],
+        issuer_cnpj=_matching(_text(emit, "CNPJ"), CNPJ_PATTERN),
+        issuer_name=_text(emit, "xNome")[:200],
+        buyer_document=(_text(dest, "CPF") or _text(dest, "CNPJ") or _text(dest, "idEstrangeiro"))[:20],
         total=total,
-        status_code=_text(inf_prot, "cStat"),
-        status_text=_text(inf_prot, "xMotivo"),
-        protocol=_text(inf_prot, "nProt"),
+        status_code=_matching(_text(inf_prot, "cStat"), CSTAT_PATTERN),
+        status_text=_text(inf_prot, "xMotivo")[:255],
+        protocol=_matching(_text(inf_prot, "nProt"), PROTOCOL_PATTERN),
+        protocol_key=_text(inf_prot, "chNFe"),
     )
 
 

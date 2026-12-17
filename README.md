@@ -33,12 +33,12 @@ Precisa do Google Chrome ou do Microsoft Edge e de um certificado digital (A1 in
 - Lê as chaves de **qualquer coluna e aba** da planilha, aceita chaves com espaços ou pontos entre os blocos e ignora repetidas.
 - Confere o **dígito verificador** e o **modelo 65** antes de consultar, para não gastar consulta com chave errada.
 - Confere se o campo do portal recebeu os 44 dígitos antes de clicar em consultar.
-- Valida o XML baixado: precisa ser XML de verdade, ter a mesma chave no `infNFe` e no protocolo, e não pode ter DTD ou entidades.
+- Confere a estrutura do XML baixado: precisa ser XML de verdade, ter a mesma chave no `infNFe` e no protocolo, e não pode ter DTD ou entidades. Também lê o protocolo: se faltar, for de outra chave ou não indicar uso autorizado (`cStat` 100 ou 150), a mensagem do lote e o relatório avisam. O NexXML não verifica a assinatura digital do XML nem a situação atual da nota na SEFAZ.
 - Salva por competência: `2026-08\<chave>-nfce.xml`.
 - **Retoma de onde parou.** O andamento fica em `status_nexxml.json` na pasta. Notas já baixadas são conferidas e puladas, inclusive as do formato antigo (`xmlDfe-<chave>.xml`).
 - Respeita o limite do portal: espera configurável entre consultas, espera crescente após bloqueio de IP e, se o bloqueio persistir, encerra o lote sem marcar as notas como falha.
 - **Pausar, retomar e encerrar** a qualquer momento, com o navegador aberto.
-- **Relatório** em Excel e CSV com situação, número, série, emissão, valor e emitente, e o total baixado.
+- **Relatório** em Excel e CSV com situação, número, série, emissão, valor e emitente, e o total baixado. Todo texto é gravado como literal, nunca como fórmula, e chave e CNPJ ficam como texto.
 
 ## Privacidade e segurança
 
@@ -53,7 +53,7 @@ Detalhes em [SECURITY.md](SECURITY.md).
 
 | Situação | O que significa |
 | --- | --- |
-| `BAIXADO` | XML salvo e conferido. |
+| `BAIXADO` | XML salvo e com a estrutura conferida. A mensagem diz se o protocolo de autorização está presente e é da mesma chave. |
 | `PENDENTE` | Ainda não consultado, ou o lote parou por bloqueio de IP. Entra no próximo lote. |
 | `REJEITADO` | O portal recusou: o CNPJ base do certificado não é do emitente nem do destinatário. Não é consultado de novo. |
 | `FALHA` | Não deu certo depois de todas as tentativas. Entra no próximo lote. |
