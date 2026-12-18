@@ -81,7 +81,9 @@ O teste de ponta a ponta abre um Chromium contra uma cópia local e simplificada
 .\installer\Build-Installer.ps1
 ```
 
-Gera `output\NexXML-Setup.exe`, o ZIP portátil e o `SHA256SUMS.txt`. Precisa do [Inno Setup 6](https://jrsoftware.org/isinfo.php). No GitHub Actions, cada versão nova em `nexxml/__init__.py` enviada para a `main` (ou cada tag `v*`) roda os testes, gera o instalador no Windows e publica a release.
+Gera `output\NexXML-Setup.exe`, o ZIP portátil e o `SHA256SUMS.txt`. Precisa do [Inno Setup 6](https://jrsoftware.org/isinfo.php). Se houver certificado de assinatura de código configurado, o `NexXML.exe` e o instalador são assinados (Authenticode) antes de calcular as somas; sem ele, o build avisa e segue sem assinatura.
+
+No GitHub Actions, todo push e pull request roda os testes e gera o instalador com permissão só de leitura. A release só é publicada por uma tag `v*` igual à versão de `nexxml/__init__.py`, num job separado que confere as somas antes de enviar. O que o responsável precisa configurar está em [SECURITY.md](SECURITY.md#publicação-e-assinatura).
 
 ## Estrutura
 
